@@ -36,7 +36,7 @@
 
 ### 3. 导入本脚本
 - **方式 A（本地文件导入）**：打开脚本管理器 → 「新建脚本」或「实用工具 / 导入」，将本仓库中的 [`sysu-gym-helper.user.js`](./sysu-gym-helper.user.js) 内容粘贴保存即可。
-- **方式 B（GitHub Raw 一键安装）**：上传到 GitHub 后，打开仓库中的 `sysu-gym-helper.user.js` → 点击 `Raw` 按钮，脚本管理器会自动弹出安装界面。
+- **方式 B（GitHub 一键安装，推荐）**：点击 [一键安装 `sysu-gym-helper.user.js`](https://raw.githubusercontent.com/Wei-Shubin/sysu-gym-helper/main/sysu-gym-helper.user.js)，脚本管理器会自动弹出安装界面，后续也支持自动检查更新。
 
 ## 🚀 使用步骤
 
@@ -56,6 +56,9 @@
 
 ```text
 sysu-gym-helper/
+├── .github/
+│   └── workflows/
+│       └── test.yml          # GitHub Actions 回归测试工作流
 ├── sysu-gym-helper.user.js   # 用户脚本主体（Tampermonkey / Violentmonkey）
 ├── docs/
 │   └── images/               # 安装与界面预览截图

@@ -1,8 +1,14 @@
 // ==UserScript==
 // @name         中大体育场馆预约助手
-// @namespace    sysu-gym-helper.local
+// @namespace    https://github.com/Wei-Shubin/sysu-gym-helper
 // @version      4.17.0
 // @description  中大体育场馆 22:00 定时抢场：打开目标场馆页一键读取、全点选零输入、到点整页刷新与冲突自动换场。
+// @author       Wei-Shubin
+// @license      MIT
+// @homepageURL  https://github.com/Wei-Shubin/sysu-gym-helper
+// @supportURL   https://github.com/Wei-Shubin/sysu-gym-helper/issues
+// @updateURL    https://raw.githubusercontent.com/Wei-Shubin/sysu-gym-helper/main/sysu-gym-helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/Wei-Shubin/sysu-gym-helper/main/sysu-gym-helper.user.js
 // @match        https://gym.sysu.edu.cn/*
 // @run-at       document-end
 // @grant        none
@@ -1176,7 +1182,8 @@
     const quote = label(footer.querySelector('.selected-venue'));
     const targetVenue = plan.resolvedVenue || plan.venue;
     const countOk = count === `已选择:${selection.length}个时段`;
-    const venueOk = venueExactMatch(bookingVenueName(quote, selection.length === 1 ? selection[0].court : ''), targetVenue);
+    const venueOk = venueExactMatch(bookingVenueName(quote), targetVenue) ||
+      selection.some(item => venueExactMatch(bookingVenueName(quote, item.court), targetVenue));
     const courtOk = selection.length !== 1 || textHasCourt(quote, selection[0].court);
     if (!countOk || !venueOk || !courtOk) {
       if (now - (job.selectedAt ?? 0) < 1500) return '等待官网更新预约栏信息。';

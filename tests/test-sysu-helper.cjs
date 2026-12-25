@@ -32,6 +32,7 @@ function fixture({
   emptyVenueTicks = 0,
   staleTableTicks = 0,
   humanCheckText = '',
+  courts = ['场地1', '场地2'],
 } = {}) {
   const control = {
     activeDay,
@@ -100,7 +101,7 @@ function fixture({
 
   const table = {
     tBodies: [{ get rows() { return control.emptyRows ? [] : buildRows(); } }],
-    tHead: { rows: [{ cells: ['场次/场地', '场地1', '场地2'].map(value => node(value)) }] },
+    tHead: { rows: [{ cells: ['场次/场地', ...courts].map(value => node(value)) }] },
   };
 
   const submitBtn = node('预约', { click: () => { control.submits += 1; } });
@@ -108,7 +109,7 @@ function fixture({
     querySelector: selector => {
       if (selector === '.selected-slot') return node(`已选择: ${control.selected.size} 个时段`);
       const firstId = [...control.selected][0] ?? '';
-      const courtLabel = firstId.endsWith('-1') ? '场地1' : '场地2';
+      const courtLabel = firstId.endsWith('-1') ? courts[0] : courts[1];
       return node(`${venue}-${courtLabel}。 预估费用: ${control.quote}`);
     },
     querySelectorAll: () => [submitBtn],
@@ -159,7 +160,7 @@ function fixture({
         },
         querySelectorAll: selector => {
           if (humanCheckText) return [];
-          if (selector === 'h1') return emptyHeader ? [] : [node(subpageHeader ? '场地选择' : '体育场馆管理与预约系统')];
+          if (selector === 'h1' || selector === 'h1, h2') return emptyHeader ? [] : [node(subpageHeader ? '场地选择' : '体育场馆管理与预约系统')];
           if (selector === 'header button' || selector === 'button') return emptyHeader ? [] : [node(subpageHeader ? '返回' : '登出')];
           if (selector === 'button, a') return loginBtn ? [node('统一身份认证登录')] : [];
           if (selector.includes('[role="dialog"]')) return [].concat(control.dialog).filter(Boolean);
@@ -989,5 +990,18 @@ if (workerHandler) {
 
 // 27e. bookingVenueName strips non-numeric court suffixes such as -A场
 assert.equal(h.bookingVenueName('东区体育馆-A场'), '东区体育馆');
+
+// 27f. 2-slot footer venue check strips non-numeric court suffix (e.g. -南场)
+const nonNumMulti = fixture({ courts: ['南场', '北场'] });
+const hNonNum = nonNumMulti.load();
+hNonNum.storeJob({
+  phase: 'choosing', at: release, venueRoute, attempts: 0, failedSlots: [], failedCombos: [],
+  plan: { ...plan, courts: ['南场'], allowAny: false, slotCount: 2, candidates: [[1140, 1260]] },
+});
+hNonNum.checkReservation();
+assert.deepEqual([...nonNumMulti.control.selected], ['19-1', '20-1']);
+hNonNum.checkReservation();
+assert.equal(nonNumMulti.control.submits, 1);
+assert.equal(hNonNum.job().phase, 'submitted');
 
 console.log('Passed: all v4.17.0 tests passed.');
