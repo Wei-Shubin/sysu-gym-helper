@@ -335,7 +335,8 @@ assert.match(hConf.job().note, /预约成功/);
 // 6. Fatal & manual dialogs stop without retrying
 for (const [msg, expected] of [
   ['运动时余额不足', /无法自动重试/],
-  ['请先完成滑块验证码', /手动完成验证或支付/],
+  ['请扫码去支付场地费', /手动完成验证或支付/],
+  ['请先完成滑块验证码', /人机访问验证/],
 ]) {
   const f = fixture();
   f.control.dialog = node(msg);
