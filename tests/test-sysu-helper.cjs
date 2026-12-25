@@ -692,6 +692,7 @@ const reusedClose = node('关闭', { click: () => { closeClicks += 1; } });
 const reuseDlg = fixture();
 reuseDlg.control.dialog = node('已被预约', { querySelectorAll: () => [reusedClose] });
 const hReuse = reuseDlg.load();
+hReuse.storeJob({ phase: 'retrying', at: release, retryAt: release, venueRoute, plan, attempts: 1, failedSlots: [] });
 hReuse.dismissDialog(reuseDlg.control.dialog);
 assert.equal(closeClicks, 1);
 reuseDlg.control.dialog = null;
