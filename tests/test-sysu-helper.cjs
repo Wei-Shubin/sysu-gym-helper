@@ -322,7 +322,7 @@ hConf.storeJob({
 hConf.checkReservation();
 assert.equal(dismissed, true);
 assert.equal(hConf.job().phase, 'retrying');
-assert.deepEqual(hConf.job().failedSlots, ['1140-1200|1']);
+assert.deepEqual(plain(hConf.job().failedSlots), ['1140-1200|1']);
 hConf.checkReservation(); // retrying -> deselects if any, moves to choosing & picks 20-1!
 assert.equal(hConf.job().phase, 'selected');
 assert.ok(conflict.control.selected.has('20-1'));
@@ -436,7 +436,7 @@ hPart.storeJob({
 });
 hPart.checkReservation();
 assert.equal(hPart.job().phase, 'retrying');
-assert.deepEqual(hPart.job().failedSlots, ['1200-1260|1']);
+assert.deepEqual(plain(hPart.job().failedSlots), ['1200-1260|1']);
 hPart.checkReservation();
 assert.equal(hPart.job().phase, 'selected');
 assert.deepEqual([...partial.control.selected], ['20-2']);
@@ -681,7 +681,7 @@ const orderRows = [
   { hours: [660, 720], timeCell: node('11:00-12:00'), options: [{ cell: node(), court: '场地1', button: mkAvailBtn() }] },
 ];
 const orderPicks = h.pickAvailable(orderRows, { candidates: [[540, 600], [600, 660], [660, 720]], courts: [], allowAny: true, slotCount: 2 });
-assert.deepEqual(orderPicks.map(p => p.hours[0]), [540, 600]);
+assert.deepEqual(plain(orderPicks.map(p => p.hours[0])), [540, 600]);
 
 // 20d. lastDismissed resets once dialog closes so a reused button DOM works on a second conflict
 let closeClicks = 0;
@@ -789,13 +789,13 @@ const prio = fixture();
 const hPrio = prio.load();
 const prioRows = hPrio.slotRows(prio.main);
 const timePick1 = hPrio.pickAvailable(prioRows, { ...plan, priorityMode: 'time', candidates: [[1140, 1200], [1200, 1260]], courts: ['2'], allowAny: true, slotCount: 1 });
-assert.deepEqual(timePick1.map(s => [s.hours, s.court]), [[[1140, 1200], '场地1']]);
+assert.deepEqual(plain(timePick1.map(s => [s.hours, s.court])), [[[1140, 1200], '场地1']]);
 const courtPick1 = hPrio.pickAvailable(prioRows, { ...plan, priorityMode: 'court', candidates: [[1140, 1200], [1200, 1260]], courts: ['2'], allowAny: true, slotCount: 1 });
-assert.deepEqual(courtPick1.map(s => [s.hours, s.court]), [[[1200, 1260], '场地2']]);
+assert.deepEqual(plain(courtPick1.map(s => [s.hours, s.court])), [[[1200, 1260], '场地2']]);
 const timePick2 = hPrio.pickAvailable(prioRows, { ...plan, priorityMode: 'time', candidates: [[1080, 1140], [1140, 1200], [1200, 1260]], courts: ['2'], allowAny: true, slotCount: 2 });
-assert.deepEqual(timePick2.map(s => [s.hours, s.court]), [[[1080, 1140], '场地1'], [[1140, 1200], '场地1']]);
+assert.deepEqual(plain(timePick2.map(s => [s.hours, s.court])), [[[1080, 1140], '场地1'], [[1140, 1200], '场地1']]);
 const courtPick2 = hPrio.pickAvailable(prioRows, { ...plan, priorityMode: 'court', candidates: [[1080, 1140], [1140, 1200], [1200, 1260]], courts: ['2'], allowAny: true, slotCount: 2 });
-assert.deepEqual(courtPick2.map(s => [s.hours, s.court]), [[[1080, 1140], '场地2'], [[1200, 1260], '场地2']]);
+assert.deepEqual(plain(courtPick2.map(s => [s.hours, s.court])), [[[1080, 1140], '场地2'], [[1200, 1260], '场地2']]);
 
 // 23b. Explicit preReloadMs=150 triggers reload 150ms before release time
 const preReload = fixture();
@@ -984,7 +984,7 @@ const fallbackPick = hPartialCourt.pickAvailable(partialRows, {
   slotCount: 2,
   allowPartialSlots: true,
 }, new Set(['1080-1140|2', '1140-1200|1', '1200-1260|1']), new Set(), new Set(['1080-1140|1+1200-1260|2']));
-assert.deepEqual(fallbackPick.map(s => [s.hours, s.court]), [[[1200, 1260], '场地2']]);
+assert.deepEqual(plain(fallbackPick.map(s => [s.hours, s.court])), [[[1200, 1260], '场地2']]);
 
 // 27d. stale Web Worker seq message is ignored after cancellation
 if (workerHandler) {
