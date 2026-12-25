@@ -174,7 +174,10 @@ function fixture({
       location: { hash: venueRoute, reload: () => { control.reloads += 1; } },
       sessionStorage: {
         getItem: key => storage.get(key),
-        setItem: (key, value) => storage.set(key, value),
+        setItem: (key, value) => {
+          if (control.storageWritesFail) throw new Error('Storage unavailable');
+          storage.set(key, value);
+        },
         removeItem: key => storage.delete(key),
       },
       Date: class extends Date { static now() { return control.now; } },
@@ -618,7 +621,7 @@ assert.equal(payConfirmed, false);
 assert.equal(hPayGate.job().kind, 'warn');
 assert.match(hPayGate.job().note, /遇到官网弹窗/);
 
-// 19b. Simultaneous pre-submit stale dialog + stale retryable toast does NOT trigger false retry
+// 19b. An open dialog blocks submitting, even if a stale conflict toast is also visible.
 const multiNotice = fixture();
 const staleDlg = node('操作提示');
 const staleRetryToast = node('该场次已被预约');
@@ -631,10 +634,10 @@ hMultiN.storeJob({
   selection: [{ hours: [1200, 1260], court: '场地2' }],
   plan: { ...plan, maxFee: null },
 });
-hMultiN.checkReservation(); // snapshots both stale dialog & stale toast
-assert.equal(hMultiN.job().phase, 'submitted');
-hMultiN.checkReservation(); // must stay 'submitted', NOT jump to 'retrying'
-assert.equal(hMultiN.job().phase, 'submitted');
+hMultiN.checkReservation();
+assert.equal(hMultiN.job().phase, 'finished');
+assert.equal(hMultiN.job().kind, 'warn');
+assert.equal(multiNotice.control.submits, 0);
 
 // 19c. Negated & ambiguous success notices do NOT report success; finish stores structured kind
 assert.equal(h.classifyNotice('尚未预约成功，请稍后确认'), 'uncertain');
@@ -1013,4 +1016,92 @@ hNonNum.checkReservation();
 assert.equal(nonNumMulti.control.submits, 1);
 assert.equal(hNonNum.job().phase, 'submitted');
 
-console.log('Passed: all v4.17.0 tests passed.');
+// A failed state write must stop before reloading, selecting or submitting.
+for (const phase of ['ready', 'choosing', 'selected']) {
+  const failedWrite = fixture();
+  const app = failedWrite.load();
+  app.storeJob({ phase, at: release, venueRoute, plan, attempts: 0,
+    selection: phase === 'selected' ? [{ hours: [1200, 1260], court: '场地2' }] : null });
+  if (phase === 'selected') failedWrite.control.selected.add('20-2');
+  failedWrite.control.storageWritesFail = true;
+  app.checkReservation();
+  assert.equal(app.job().phase, 'finished', phase);
+  assert.match(app.job().note, /无法保存预约任务/);
+  assert.equal(failedWrite.control.reloads, 0);
+  assert.equal(failedWrite.control.submits, 0);
+  assert.equal(failedWrite.control.selected.size, phase === 'selected' ? 1 : 0);
+  assert.equal(failedWrite.load().job(), null);
+}
+
+// Incomplete or invalid persisted states must never be resumed.
+for (const invalid of [
+  { phase: 'unknown' },
+  { phase: 'selected', selection: [] },
+  { phase: 'submitted', selection: [{ hours: [1200, 1260], court: '场地2' }] },
+  { plan: { ...plan, candidates: [[null, 1260]] } },
+]) {
+  const corrupt = fixture();
+  const app = corrupt.load();
+  app.storeJob({ phase: 'choosing', at: release, venueRoute, plan, ...invalid });
+  assert.equal(corrupt.load().job(), null);
+}
+
+// Reloading before the release must not lead to an early selection or submission.
+const earlyAvailable = fixture();
+earlyAvailable.control.now = release - 50;
+const hEarlyAvailable = earlyAvailable.load();
+hEarlyAvailable.storeJob({ phase: 'choosing', at: release, venueRoute, plan, attempts: 0 });
+hEarlyAvailable.checkReservation();
+assert.equal(earlyAvailable.control.selected.size, 0);
+assert.equal(earlyAvailable.control.submits, 0);
+earlyAvailable.control.now = release;
+hEarlyAvailable.checkReservation();
+assert.equal(hEarlyAvailable.job().phase, 'selected');
+
+// Payment or confirmation prompts take precedence over other post-submit notices.
+const competingNotices = fixture();
+const hCompeting = competingNotices.load();
+let conflictDismissed = false;
+competingNotices.control.dialog = node('该场次已被预约', { querySelectorAll: () => [node('确定', { click: () => { conflictDismissed = true; } })] });
+competingNotices.control.toast = node('请确认支付场地费');
+competingNotices.control.bodyText = '您已经预约成功。';
+hCompeting.storeJob({ phase: 'submitted', at: release, submittedAt: release, venueRoute, plan, attempts: 1,
+  selection: [{ hours: [1200, 1260], court: '场地2' }] });
+hCompeting.checkReservation();
+assert.equal(hCompeting.job().kind, 'warn');
+assert.equal(conflictDismissed, false);
+assert.equal(competingNotices.control.submits, 0);
+
+// Contradictory success and conflict messages require checking the actual order.
+const contradictory = fixture();
+const hContradictory = contradictory.load();
+contradictory.control.dialog = node('该场次已被预约', { querySelectorAll: () => [node('确定', { click: () => { conflictDismissed = true; } })] });
+contradictory.control.toast = node('预约成功');
+hContradictory.storeJob({ phase: 'submitted', at: release, submittedAt: release, venueRoute, plan, attempts: 1,
+  selection: [{ hours: [1200, 1260], court: '场地2' }] });
+hContradictory.checkReservation();
+assert.equal(hContradictory.job().kind, 'warn');
+assert.match(hContradictory.job().note, /同时提示/);
+assert.equal(conflictDismissed, false);
+
+// Text containing a success phrase is not sufficient to confirm the booking.
+const ambiguousSuccess = fixture();
+const hAmbiguous = ambiguousSuccess.load();
+ambiguousSuccess.control.bodyText = '无法确认您已经预约成功，请查看我的预约。';
+hAmbiguous.storeJob({ phase: 'submitted', at: release, submittedAt: release, venueRoute, plan, attempts: 1,
+  selection: [{ hours: [1200, 1260], court: '场地2' }] });
+hAmbiguous.checkReservation();
+assert.equal(hAmbiguous.job().phase, 'submitted');
+assert.equal(hAmbiguous.classifyNotice(ambiguousSuccess.control.bodyText), 'uncertain');
+
+// Existing bookings on named courts count even when the preference is any court.
+const namedCourtBooking = fixture({ courts: ['南场', '北场'] });
+namedCourtBooking.control.confirmed.push(`${venue}-南场\n2026年12月8日 20:00 - 21:00`);
+const hNamedCourtBooking = namedCourtBooking.load();
+hNamedCourtBooking.storeJob({ phase: 'choosing', at: release, venueRoute, attempts: 0,
+  plan: { ...plan, courts: [], allowAny: true, candidates: [[1200, 1260]] } });
+hNamedCourtBooking.checkReservation();
+assert.equal(hNamedCourtBooking.job().kind, 'success');
+assert.equal(namedCourtBooking.control.selected.size, 0);
+
+console.log('All regression tests passed.');

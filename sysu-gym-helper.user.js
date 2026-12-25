@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         中大体育场馆预约助手
 // @namespace    https://github.com/Wei-Shubin/sysu-gym-helper
-// @version      4.17.0
-// @description  中大体育场馆 22:00 定时抢场：打开目标场馆页一键读取、全点选零输入、到点整页刷新与冲突自动换场。
+// @version      4.17.1
+// @description  在中大体育场馆预约页面设置日期、时段和场号，定时刷新并尝试预约。
 // @author       Wei-Shubin
 // @license      MIT
 // @homepageURL  https://github.com/Wei-Shubin/sysu-gym-helper
@@ -93,14 +93,14 @@
       .date-week:empty { display:none; }
       label { display:block; font-size:12px; color:#385245; font-weight:500; }
       input, select { box-sizing:border-box; width:100%; margin-top:3px;
-        padding:5px 7px; border:1px solid #c5d6cc; border-radius:7px; font:12.5px/1.35 inherit;
+        padding:5px 7px; border:1px solid #c5d6cc; border-radius:7px; font:inherit; font-size:12.5px; line-height:1.35;
         color:#15281e; background:#fff; outline:none; transition:border-color .15s, box-shadow .15s; }
       input:focus, select:focus { border-color:#0d6e3b; box-shadow:0 0 0 2px rgba(13,110,59,.14); }
       fieldset { border:none; margin:0; padding:0; display:grid; gap:8px; min-width:0; }
       fieldset:disabled { opacity:.68; }
       .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
       button { box-sizing:border-box; padding:5px 9px; border-radius:7px; border:1px solid #bfd3c7;
-        cursor:pointer; font:12px/1.3 inherit; font-weight:600; color:#15472d; background:#edf6f0;
+        cursor:pointer; font:inherit; font-size:12px; line-height:1.3; font-weight:600; color:#15472d; background:#edf6f0;
         transition:background .15s, border-color .15s, opacity .15s; }
       button:hover:not(:disabled) { background:#dfeee5; border-color:#97baa6; }
       button.mini { padding:3px 8px; font-size:11.5px; border-radius:999px; }
@@ -237,7 +237,9 @@
   const dateWarn = panel.querySelector('#dateWarn');
   const dateWeek = panel.querySelector('#dateWeek');
   const fieldNames = ['venue', 'venueRoute', 'court', 'priorityMode', 'fallbackAnyCourt', 'allowPartialSlots', 'date', 'hours', 'slotCount', 'releaseTime'];
-  let preferences = read(localStorage, savedKey) ?? {};
+  const savedPreferences = read(() => localStorage, savedKey);
+  let preferences = savedPreferences && typeof savedPreferences === 'object' && !Array.isArray(savedPreferences)
+    ? savedPreferences : {};
   let job = readJob();
   preferences.releaseTime = (job && job.phase !== 'finished' && job.plan?.releaseTime) ? job.plan.releaseTime : '22:00:00';
   let timeout;
@@ -264,20 +266,30 @@
   document.head.append(style);
   document.body.append(host);
 
-  function read(storage, key) {
-    try { return JSON.parse(storage.getItem(key)); } catch { return null; }
+  function read(getStorage, key) {
+    try { return JSON.parse(getStorage().getItem(key)); } catch { return null; }
   }
 
   function readJob() {
-    const raw = read(sessionStorage, timerKey);
+    const raw = read(() => sessionStorage, timerKey);
     if (!raw) return null;
     const validFinished = raw.phase === 'finished' && typeof raw.note === 'string';
-    const validActive = typeof raw.phase === 'string' && raw.phase !== 'finished' &&
-      typeof raw.at === 'number' && Array.isArray(raw.plan?.candidates) &&
-      (raw.selection == null || Array.isArray(raw.selection));
+    const validRange = range => Array.isArray(range) && range.length === 2 &&
+      range.every(Number.isInteger) && range[0] >= 0 && range[0] < range[1] && range[1] <= 1440;
+    const hasSelection = Array.isArray(raw.selection) && raw.selection.length > 0 && raw.selection.length <= 2 &&
+      raw.selection.every(item => item && validRange(item.hours) && typeof item.court === 'string' && item.court.trim());
+    const optionalStrings = value => value == null || (Array.isArray(value) && value.every(item => typeof item === 'string'));
+    const validActive = ['preparing', 'ready', 'choosing', 'selected', 'submitted', 'retrying'].includes(raw.phase) &&
+      Number.isFinite(raw.at) && typeof raw.plan?.venue === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(raw.plan.date) &&
+      Array.isArray(raw.plan.candidates) && raw.plan.candidates.length > 0 && raw.plan.candidates.every(validRange) &&
+      optionalStrings(raw.plan.courts) && optionalStrings(raw.failedSlots) && optionalStrings(raw.failedCombos) && optionalStrings(raw.preSubmitNotices) &&
+      (raw.phase === 'preparing' || (typeof raw.venueRoute === 'string' && raw.venueRoute.startsWith('#/booking/'))) &&
+      (raw.phase !== 'selected' && raw.phase !== 'submitted' || hasSelection) &&
+      (raw.phase !== 'submitted' || Number.isFinite(raw.submittedAt));
     if (raw.version === JOB_SCHEMA_VERSION && (validFinished || validActive)) return raw;
-    sessionStorage.removeItem(timerKey);
-    idleNote = '检测到旧版未完成任务，已自动重置，请重新启动。';
+    try { sessionStorage.removeItem(timerKey); } catch {}
+    idleNote = '检测到旧版或无效的预约任务，已重置，请重新启动。';
     return null;
   }
 
@@ -709,12 +721,17 @@
   function classifyNotice(text) {
     const clean = (text ?? '').trim();
     if (!clean) return null;
-    if (/正在进行人机|人机识别|人机访问验证|web应用防火墙|应用防火墙|\bwaf\b|安全验证|访问验证|行为验证|请完成验证|验证码|滑块|人机|图形码|扫码|去支付|付款|微信支付|支付宝/i.test(clean)) return 'manual';
+    if (/正在进行人机|人机识别|人机访问验证|web应用防火墙|应用防火墙|\bwaf\b|安全验证|访问验证|行为验证|请完成验证|验证码|滑块|人机|图形码|扫码|去支付|确认支付|支付确认|待支付|付款|微信支付|支付宝/i.test(clean)) return 'manual';
     if (/余额不足|运动时不足|超出.{0,6}上限|预约上限|每日上限|每周上限|黑名单|违约|未登录|登录已过期|登录超时|权限不足|非开放时间/.test(clean)) return 'fatal';
     if (/已被预约|已被预订|已被占用|手慢|已满|无余位|余位不足|不可预约|场次冲突|时段不可用|已被他人/.test(clean)) return 'retryable';
-    if (/(?:尚未|还未|未能|没有|没能|未|不|无法|并非).{0,6}(?:预约成功|预订成功|下单成功)|(?:预约失败|预订失败|提交失败|系统繁忙|网络异常|请求失败|待确认|请稍后确认|处理中|排队中)/.test(clean)) return 'uncertain';
-    if (/预约成功|预订成功|下单成功/.test(clean)) return 'success';
+    if (/(?:尚未|还未|未能|没有|没能|未|不|无法|并非).{0,12}(?:预约(?:已)?成功|预订成功|下单成功)|(?:预约失败|预订失败|提交失败|系统繁忙|网络异常|请求失败|待确认|请稍后确认|处理中|排队中)/.test(clean)) return 'uncertain';
+    if (/预约(?:已)?成功|预订成功|下单成功/.test(clean)) return 'success';
     return 'unknown';
+  }
+
+  function hasCustomSuccess() {
+    return label(document.body).split(/\r?\n/).some(line =>
+      /^(?:您已经预约成功|预约已成功)[。！!.]?$/.test(line.trim()));
   }
 
   function hasHumanCheck() {
@@ -835,14 +852,37 @@
   }
 
   function storeJob(value) {
-    job = { ...value, version: JOB_SCHEMA_VERSION };
-    try { sessionStorage.setItem(timerKey, JSON.stringify(job)); } catch {}
+    const next = { ...value, version: JOB_SCHEMA_VERSION };
+    try {
+      sessionStorage.setItem(timerKey, JSON.stringify(next));
+      job = next;
+      return true;
+    } catch {
+      const note = '无法保存预约任务，已停止自动操作。请检查浏览器存储设置，并核实「我的预约」。';
+      let cleared = false;
+      try {
+        sessionStorage.removeItem(timerKey);
+        cleared = true;
+      } catch {}
+      job = {
+        ...next,
+        phase: 'finished',
+        kind: 'warn',
+        note: `${next.phase === 'finished' ? next.note + ' ' : ''}${note}${cleared ? '' : '请关闭本标签页，避免旧任务在刷新后恢复。'}`,
+      };
+      if (runLog && runLog.runId === job.runId) {
+        runLog.result = job.note;
+        runLog.kind = job.kind;
+        recordLog(job.note, true);
+      }
+      return false;
+    }
   }
 
   function loadLogHistory() {
     try {
       if (typeof localStorage === 'undefined') return [];
-      const raw = read(localStorage, logKey);
+      const raw = read(() => localStorage, logKey);
       if (Array.isArray(raw)) return raw.filter(item => item && Array.isArray(item.events));
       if (raw && Array.isArray(raw.events)) return [raw];
     } catch {}
@@ -918,8 +958,7 @@
     }
     recordLog(`结束(${kind}): ${note}`, true);
     playAlert(kind);
-    updateTabTitle(kind === 'success' ? '[成功]' : kind === 'warn' ? '[需处理]' : '[结束]');
-    storeJob({ phase: 'finished', note, kind });
+    storeJob({ runId: job?.runId, phase: 'finished', note, kind });
     checkReservation();
   }
 
@@ -950,7 +989,9 @@
     const current = route();
     if (current.startsWith('#/booking/') && matchesVenue(main)) {
       const resolvedVenue = label(main?.querySelector('.venue-name'));
-      storeJob({ ...job, phase: 'ready', venueRoute: current, fullHash: location.hash, plan: { ...job.plan, resolvedVenue } });
+      if (!storeJob({ ...job, phase: 'ready', venueRoute: current, fullHash: location.hash, plan: { ...job.plan, resolvedVenue } })) {
+        return job.note;
+      }
       return '';
     }
     return `请先在官网打开「${job.plan.venue}」预约界面。`;
@@ -994,16 +1035,17 @@
     });
   }
 
-  function bookedSummaryOnTarget(main, plan) {
+  function bookedSummaryOnTarget(main, plan, rows) {
     const targetVenue = plan.resolvedVenue || plan.venue;
     const allHours = new Set();
     const matchingHours = new Set();
     const courts = plan.courts ?? [];
+    const knownCourts = [...new Set([...courts, ...rows.flatMap(row => row.options.map(option => option.court))])];
     const allowAny = plan.allowAny ?? (courts.length === 0 || Boolean(plan.fallbackAnyCourt));
     for (const element of myBookingElements(main)) {
       const rec = parseBookingRecord(element);
       const venueOk = venueExactMatch(bookingVenueName(rec.venueText), targetVenue) ||
-        courts.some(c => venueExactMatch(bookingVenueName(rec.venueText, c), targetVenue));
+        knownCourts.some(c => venueExactMatch(bookingVenueName(rec.venueText, c), targetVenue));
       if (rec.time && venueOk && rec.date === plan.date) {
         const key = rec.time.join('-');
         allHours.add(key);
@@ -1046,7 +1088,7 @@
       const retryReady = now >= job.at && (lastReload < job.at || now - lastReload >= FULL_RETRY_GAP_MS);
       if ((dates.length > 0 || rows.length > 0) && (job.fullRetries ?? 0) < MAX_FULL_RETRIES && retryReady) {
         recordLog(`目标日期尚未放场，补做第 ${(job.fullRetries ?? 0) + 1} 次整页刷新`, true);
-        storeJob({ ...job, phase: 'choosing', fullReloadAt: now, fullRetries: (job.fullRetries ?? 0) + 1 });
+        if (!storeJob({ ...job, phase: 'choosing', fullReloadAt: now, fullRetries: (job.fullRetries ?? 0) + 1 })) return checkReservation();
         reloading = true;
         stopTimerWorker();
         location.reload();
@@ -1105,7 +1147,7 @@
       }
       const failedSet = new Set(job.failedSlots ?? []);
       const failedCombos = new Set(job.failedCombos ?? []);
-      const { allHours, matchingHours } = bookedSummaryOnTarget(main, plan);
+      const { allHours, matchingHours } = bookedSummaryOnTarget(main, plan, rows);
       const matchedBookedCount = rows.filter(row => matchingHours.has(row.hours.join('-')) &&
         (plan.candidates ?? []).some(([from, to]) => row.hours[0] >= from && row.hours[1] <= to)).length;
       const remainingTarget = Math.max(0, (Number(plan.slotCount) || 1) - matchedBookedCount);
@@ -1145,7 +1187,7 @@
           .join(' ')
         : '';
       const selection = choices.map(choice => ({ hours: choice.hours, court: choice.court }));
-      storeJob({ ...job, phase: 'selected', selectedAt: now, selection, loggedFirstSnap: true });
+      if (!storeJob({ ...job, phase: 'selected', selectedAt: now, selection, loggedFirstSnap: true })) return checkReservation();
       for (const choice of choices) choice.button.click();
       if (firstSnap) recordLog(`首屏候选状态: ${firstSnap}`, true);
       recordLog(`已点选候选: ${selection.map(s => `${formatRange(s.hours[0], s.hours[1])}@${s.court}`).join(', ')}`);
@@ -1166,7 +1208,7 @@
         const failedSlots = [...new Set([...(job.failedSlots ?? []),
           ...selection.filter(item => !selectedIds.has(slotId(item.hours, item.court))).map(item => slotId(item.hours, item.court))])];
         if ((job.attempts ?? 0) < MAX_SUBMIT_ATTEMPTS) {
-          storeJob({ ...job, phase: 'retrying', retryAt: now, failedSlots });
+          if (!storeJob({ ...job, phase: 'retrying', retryAt: now, failedSlots })) return checkReservation();
           return '部分场次未能选中，正在切换候补场次。';
         }
         recordLog(`选中核对失败: expect=[${[...expectedIds].join(',')}] actual=[${[...selectedIds].join(',')}]`, true);
@@ -1198,10 +1240,10 @@
       toasts: visibleToasts().map(el => ({ el, text: label(el) })),
     };
     const preSubmitNotices = [...new Set([...preSubmitNotice.dialogs, ...preSubmitNotice.toasts].map(item => item.text))];
-    const preSubmitHasSuccess = /您已经预约成功|预约已成功/.test(label(document.body));
+    const preSubmitHasSuccess = hasCustomSuccess();
     const attemptNo = (job.attempts ?? 0) + 1;
     submitNet = { since: typeof performance !== 'undefined' ? performance.now() : 0, seen: new Set() };
-    storeJob({ ...job, phase: 'submitted', submittedAt: now, attempts: attemptNo, preSubmitNotices, preSubmitHasSuccess });
+    if (!storeJob({ ...job, phase: 'submitted', submittedAt: now, attempts: attemptNo, preSubmitNotices, preSubmitHasSuccess })) return checkReservation();
     buttons[0].click();
     recordLog(`点击官网「预约」(第 ${attemptNo} 次): ${selection.map(s => `${formatRange(s.hours[0], s.hours[1])}@${s.court}`).join(', ')} | ${quote}`, true);
     return '已点击官网「预约」，正在核对结果。';
@@ -1278,10 +1320,20 @@
       stopTimerWorker();
       summary.textContent = '已结束';
       clock.value = job.note;
+      updateTabTitle(job.kind === 'success' ? '[成功]' : job.kind === 'warn' ? '[需处理]' : '[结束]');
       return;
     }
     if (hasHumanCheck()) {
       return finish('检测到官网人机访问验证，自动任务已停止。请先在页面上手动完成验证，确认正常后再重新操作。', 'warn');
+    }
+
+    if (job.phase !== 'submitted') {
+      const blockingNotice = [...visibleDialogs(), ...visibleToasts()].find(el =>
+        ['manual', 'fatal', 'uncertain'].includes(classifyNotice(label(el))));
+      const dialog = job.phase !== 'retrying' && findVisibleDialog();
+      if (blockingNotice || dialog) {
+        return finish(`遇到官网弹窗或需人工处理的提示，自动任务已停止，请手动查看：${label(blockingNotice || dialog).slice(0, 80)}`, 'warn');
+      }
     }
 
     const localNow = Date.now();
@@ -1290,12 +1342,6 @@
     if (lastDismissed && !findVisibleDialog()) lastDismissed = null;
     if (job.phase === 'submitted') {
       logSubmitNetActivity();
-      if ((job.selection ?? []).length && job.selection.every(item => isSlotBooked(main, item))) {
-        return finish('预约成功：已在「我的预约」中看到目标场次。', 'success');
-      }
-      if (!job.preSubmitHasSuccess && /您已经预约成功|预约已成功/.test(label(document.body))) {
-        return finish('预约成功：官网已提示「您已经预约成功」。', 'success');
-      }
       const hasMemSnap = preSubmitNotice.dialogs.length > 0 || preSubmitNotice.toasts.length > 0;
       const persistedStale = new Set(job.preSubmitNotices ?? []);
       const isStale = (el, bucket) => {
@@ -1303,11 +1349,28 @@
         if (preSubmitNotice[bucket].some(item => item.el === el && item.text === txt)) return true;
         return !hasMemSnap && persistedStale.has(txt);
       };
-      const dialog = visibleDialogs().find(el => !isStale(el, 'dialogs')) ?? null;
-      const toast = dialog ? null : (visibleToasts().find(el => !isStale(el, 'toasts')) ?? null);
-      const noticeText = label(dialog) || label(toast);
+      const notices = [
+        ...visibleDialogs().filter(el => !isStale(el, 'dialogs')).map(el => ({ el, isDialog: true })),
+        ...visibleToasts().filter(el => !isStale(el, 'toasts')).map(el => ({ el, isDialog: false })),
+      ].map(notice => {
+        const text = label(notice.el);
+        return { ...notice, text, kind: classifyNotice(text) };
+      });
+      const blockingNotice = notices.find(item => item.kind === 'manual') ??
+        notices.find(item => ['fatal', 'uncertain'].includes(item.kind) || (item.isDialog && item.kind === 'unknown'));
+      if (!blockingNotice && (job.selection ?? []).length && job.selection.every(item => isSlotBooked(main, item))) {
+        return finish('预约成功：已在「我的预约」中看到目标场次。', 'success');
+      }
+      const customSuccess = !job.preSubmitHasSuccess && hasCustomSuccess();
+      if (!blockingNotice && (customSuccess || notices.some(item => item.kind === 'success')) &&
+          notices.some(item => item.kind === 'retryable')) {
+        return finish('官网同时提示预约成功和场次冲突，请查看「我的预约」核实结果。', 'warn');
+      }
+      const notice = blockingNotice ?? notices.find(item => item.kind !== 'unknown');
+      const dialog = notice?.isDialog ? notice.el : null;
+      const noticeText = notice?.text;
       if (noticeText) {
-        const kind = classifyNotice(noticeText);
+        const kind = notice.kind;
         recordLog(`收到官网提示(${kind}): ${noticeText.slice(0, 80)}`);
         if (kind === 'success') return finish(`预约成功！官网提示：${noticeText.slice(0, 80)}`, 'success');
         if (kind === 'manual') return finish(`已点击「预约」，请手动完成验证或支付：${noticeText.slice(0, 80)}`, 'warn');
@@ -1342,9 +1405,9 @@
           }
           const uniqSlots = [...new Set(failedSlots)];
           const uniqCombos = [...new Set(failedCombos)];
-          if (dialog) dismissDialog(dialog);
           if ((job.attempts ?? 1) < MAX_SUBMIT_ATTEMPTS) {
-            storeJob({ ...job, phase: 'retrying', retryAt: now, failedSlots: uniqSlots, failedCombos: uniqCombos });
+            if (!storeJob({ ...job, phase: 'retrying', retryAt: now, failedSlots: uniqSlots, failedCombos: uniqCombos })) return checkReservation();
+            if (dialog) dismissDialog(dialog);
             clock.value = unbooked.length < selectionList.length
               ? '部分时段已约到，正在为剩余时段自动换场候补。'
               : '该场次预约失败，正在自动切换下一个候选场号/时段。';
@@ -1354,6 +1417,9 @@
           return finish(`已连续尝试 ${job.attempts} 次均失败，最后提示：${noticeText.slice(0, 80)}`, 'fail');
         }
         if (dialog) return finish(`已点击「预约」，官网弹出窗口请手动查看：${noticeText.slice(0, 80)}`, 'warn');
+      }
+      if (customSuccess) {
+        return finish('预约成功：官网已提示「您已经预约成功」。', 'success');
       }
       if (now - job.submittedAt >= SUBMIT_WAIT_TIMEOUT_MS) {
         const bookings = myBookingElements(main);
@@ -1387,7 +1453,10 @@
 
     const inSession = loggedIn();
     let prepareHint = '';
-    if (job.phase === 'preparing' && inSession) prepareHint = prepareVenue(main) || '';
+    if (job.phase === 'preparing' && inSession) {
+      prepareHint = prepareVenue(main) || '';
+      if (job.phase === 'finished') return checkReservation();
+    }
     const preReload = clampPreReload(job.plan?.preReloadMs);
     if (job.phase === 'ready' && now >= job.at - preReload) {
       if (!inSession || route() !== job.venueRoute || !matchesVenue(main)) {
@@ -1399,11 +1468,17 @@
       const p3 = n => String(n).padStart(3, '0');
       const localTs = `${p2(ld.getUTCHours())}:${p2(ld.getUTCMinutes())}:${p2(ld.getUTCSeconds())}.${p3(ld.getUTCMilliseconds())}`;
       recordLog(`到点触发抢场: late=${now - job.at}ms, local=${localTs}, hidden=${typeof document !== 'undefined' ? document.hidden : false}, worker=${Boolean(timerWorker && !timerWorkerFailed)}`, true);
-      storeJob({ ...job, phase: 'choosing', fullReloadAt: now });
+      if (!storeJob({ ...job, phase: 'choosing', fullReloadAt: now })) return checkReservation();
       clock.value = '开抢时间已到，正在刷新目标场馆。';
       reloading = true;
       stopTimerWorker();
       location.reload();
+      return;
+    }
+
+    if (job.phase === 'choosing' && now < job.at) {
+      clock.value = '已刷新目标场馆，等待开抢时间。';
+      scheduleCheckTimer(Math.min(job.at - now, 100));
       return;
     }
 
@@ -1443,7 +1518,7 @@
         lastNavigation = null;
         resetDateSwitch();
         deselectedButtons = new WeakSet();
-        storeJob({ ...job, phase: 'choosing', selection: null, bounceRetries: (job.bounceRetries ?? 0) + 1 });
+        if (!storeJob({ ...job, phase: 'choosing', selection: null, bounceRetries: (job.bounceRetries ?? 0) + 1 })) return checkReservation();
         recordLog(`被弹回首页，第 ${job.bounceRetries} 次自动跳回`, true);
         location.hash = job.fullHash || job.venueRoute;
         summary.textContent = '重进中';
@@ -1490,7 +1565,7 @@
             clock.value = '正在取消上次选中状态。';
           } else {
             deselectedButtons = new WeakSet();
-            storeJob({ ...job, phase: 'choosing', selection: null });
+            if (!storeJob({ ...job, phase: 'choosing', selection: null })) return checkReservation();
             const status = advanceReservation(main);
             if (status) clock.value = status;
           }
@@ -1590,6 +1665,13 @@
       clock.value = idleNote;
       return;
     }
+    const armedAtMs = Date.now();
+    const targetAt = nextRelease(armedAtMs, preferences.releaseTime);
+    if (preferences.date < beijingDateString(targetAt)) {
+      idleNote = '目标日期早于下次开抢日期，请重新选择。';
+      clock.value = idleNote;
+      return;
+    }
     idleNote = '';
     try {
       const Ctx = typeof AudioContext !== 'undefined' ? AudioContext :
@@ -1607,19 +1689,7 @@
     resetDateSwitch();
     const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     selectedLogRunId = runId;
-    const armedAtMs = Date.now();
-    const targetAt = nextRelease(armedAtMs, preferences.releaseTime);
-    startRunLog({
-      runId,
-      startedAt: targetAt,
-      armedAt: armedAtMs,
-      venue: currentVenue,
-      date: preferences.date,
-      serverOffsetMs: 0,
-      hours: (candidates ?? []).map(([f, t]) => formatRange(f, t)).join(','),
-      courts: courtsInfo.courts.join(',') || '任意',
-    });
-    storeJob({
+    if (!storeJob({
       runId,
       phase: 'ready',
       venueRoute: route(),
@@ -1641,16 +1711,23 @@
         allowAny,
         slotCount,
       },
+    })) return checkReservation();
+    startRunLog({
+      runId,
+      startedAt: targetAt,
+      armedAt: armedAtMs,
+      venue: currentVenue,
+      date: preferences.date,
+      serverOffsetMs: 0,
+      hours: candidates.map(([f, t]) => formatRange(f, t)).join(','),
+      courts: courtsInfo.courts.join(',') || '任意',
     });
     checkReservation();
   });
   cancelButton.addEventListener('click', () => {
-    job = null;
     idleNote = '';
-    sessionStorage.removeItem(timerKey);
-    summary.textContent = '待命';
-    updateTabTitle('');
-    checkReservation();
+    const note = (job?.attempts ?? 0) > 0 ? '已取消自动任务，请查看「我的预约」核实已提交的场次。' : '已取消自动任务。';
+    finish(note, 'warn');
     refreshGuide();
   });
 
@@ -1658,6 +1735,7 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = idx >= 0 ? 'chip on' : 'chip';
+    btn.setAttribute('aria-pressed', String(idx >= 0));
     btn.dataset[attr] = value;
     btn.textContent = text;
     if (idx >= 0) {
@@ -1700,7 +1778,10 @@
     }
 
     const anyBtn = makeChip('任意空场', selectedCourtKeys.length === 0 ? -2 : -1, 'court', '');
-    if (selectedCourtKeys.length === 0) anyBtn.className = 'chip on';
+    if (selectedCourtKeys.length === 0) {
+      anyBtn.className = 'chip on';
+      anyBtn.setAttribute('aria-pressed', 'true');
+    }
     const courtButtons = courtOptions.map(c => makeChip(c, selectedCourtKeys.indexOf(courtKey(c)), 'court', c));
     if (!tableCourts.length) {
       const tip = document.createElement('div');
@@ -1905,7 +1986,7 @@
 
   let dragState = null;
   let suppressClick = false;
-  const savedPos = read(localStorage, posKey);
+  const savedPos = read(() => localStorage, posKey);
   if (savedPos && Number.isFinite(savedPos.left) && Number.isFinite(savedPos.top)) {
     applyPosition(savedPos.left, savedPos.top);
   }
