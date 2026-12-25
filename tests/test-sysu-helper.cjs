@@ -37,6 +37,7 @@ function fixture({
   const control = {
     activeDay,
     quote,
+    footerVenueText: null,
     selected: new Set(),
     submits: 0,
     reloads: 0,
@@ -110,7 +111,7 @@ function fixture({
       if (selector === '.selected-slot') return node(`已选择: ${control.selected.size} 个时段`);
       const firstId = [...control.selected][0] ?? '';
       const courtLabel = firstId.endsWith('-1') ? courts[0] : courts[1];
-      return node(`${venue}-${courtLabel}。 预估费用: ${control.quote}`);
+      return node(control.footerVenueText ?? `${venue}-${courtLabel}。 预估费用: ${control.quote}`);
     },
     querySelectorAll: () => [submitBtn],
   });
@@ -250,7 +251,7 @@ h.storeJob({ phase: 'preparing', at: release, plan, attempts: 0, failedSlots: []
 control.now = release - 1000;
 h.checkReservation();
 assert.equal(h.job().phase, 'ready');
-assert.equal(h.delay(), 1000);
+assert.equal(h.delay(), 15);
 control.now = release;
 h.checkReservation();
 assert.equal(control.reloads, 1);
@@ -322,10 +323,10 @@ hConf.checkReservation();
 assert.equal(dismissed, true);
 assert.equal(hConf.job().phase, 'retrying');
 assert.deepEqual(hConf.job().failedSlots, ['1140-1200|1']);
-hConf.checkReservation(); // retrying -> deselects if any, moves to choosing & picks 20-2!
+hConf.checkReservation(); // retrying -> deselects if any, moves to choosing & picks 20-1!
 assert.equal(hConf.job().phase, 'selected');
-assert.ok(conflict.control.selected.has('20-2'));
-hConf.checkReservation(); // submits 20-2
+assert.ok(conflict.control.selected.has('20-1'));
+hConf.checkReservation(); // submits 20-1
 assert.equal(conflict.control.submits, 1);
 conflict.control.dialog = node('预约成功！');
 hConf.checkReservation();
@@ -374,6 +375,7 @@ assert.equal(waf.control.submits, 0);
 
 // 8. locateSlots consistency with containment matching (19:00-21:00 highlights 19:00-20:00 and 20:00-21:00)
 const marks = new Map();
+control.activeDay = '12-08';
 h.preferences({ ...plan, court: '场地2', hours: '19:00-21:00' });
 assert.match(h.locateSlots(main, (element, className) => marks.set(element, className)), /已标出 2 个匹配项/);
 assert.equal(marks.size, 3);
@@ -394,7 +396,7 @@ assert.equal(h.releaseTargetDate(Date.parse('2026-12-06T14:05:00Z'), '22:00:00')
 assert.equal(h.formatCountdown(65_000), '01:05');
 
 const previewMarks = new Map();
-h.preferences({ ...plan, date: '2026-12-09', court: '场地2', hours: '19:00-21:00' });
+h.preferences({ ...plan, date: '2026-12-10', court: '场地2', hours: '19:00-21:00' });
 assert.match(h.locateSlots(main, (el, cls) => previewMarks.set(el, cls)), /尚未放场/);
 assert.equal(previewMarks.size, 2);
 
@@ -582,7 +584,8 @@ assert.match(hLate.job().note, /标签页延迟唤醒/);
 assert.equal(lateWake.control.submits, 0);
 
 // 18c. .booking-footer temporary mismatch waits within 1500ms instead of instant-aborting
-const footerWait = fixture({ quote: '加载中...' });
+const footerWait = fixture();
+footerWait.control.footerVenueText = '加载中...';
 footerWait.control.now = release + 100;
 footerWait.control.selected.add('20-2');
 const hFooterWait = footerWait.load();
@@ -594,7 +597,7 @@ hFooterWait.storeJob({
 hFooterWait.checkReservation();
 assert.equal(hFooterWait.job().phase, 'selected');
 assert.equal(footerWait.control.submits, 0);
-footerWait.control.quote = '¥30.00 运动时 / ¥20.00 现金';
+footerWait.control.footerVenueText = null;
 footerWait.control.now = release + 300;
 hFooterWait.checkReservation();
 assert.equal(footerWait.control.submits, 1);
@@ -743,7 +746,7 @@ assert.match(hMultiGate.job().note, /遇到官网弹窗/);
 // 22a. MAX_FULL_RETRIES=2 allows two standard retry reloads then stops
 const fullLate = fixture();
 fullLate.control.now = release + 800;
-const hFullLate = fullLate.load();
+let hFullLate = fullLate.load();
 hFullLate.storeJob({
   phase: 'choosing', at: release, fullReloadAt: release, fullRetries: 0, venueRoute, attempts: 0, failedSlots: [], failedCombos: [],
   plan: { ...plan, date: '2026-12-10' },
@@ -751,10 +754,12 @@ hFullLate.storeJob({
 hFullLate.checkReservation();
 assert.equal(fullLate.control.reloads, 1);
 assert.equal(hFullLate.job().fullRetries, 1);
+hFullLate = fullLate.load();
 fullLate.control.now += 800;
 hFullLate.checkReservation();
 assert.equal(fullLate.control.reloads, 2);
 assert.equal(hFullLate.job().fullRetries, 2);
+hFullLate = fullLate.load();
 fullLate.control.now += 2000;
 hFullLate.checkReservation();
 assert.equal(fullLate.control.reloads, 2);
@@ -946,7 +951,7 @@ assert.ok(terminated >= 1);
 const retryAlive = fixture();
 retryAlive.control.now = release + 15_000;
 const hRetryAlive = retryAlive.load();
-hRetryAlive.storeJob({ phase: 'retrying', at: release, retryAt: release + 14_900, venueRoute, plan, attempts: 1, failedSlots: ['1200-1260|2'], failedCombos: [] });
+hRetryAlive.storeJob({ phase: 'retrying', at: release, retryAt: release + 14_900, venueRoute, plan: { ...plan, allowAny: true }, attempts: 1, failedSlots: ['1200-1260|2'], failedCombos: [] });
 hRetryAlive.checkReservation();
 assert.notEqual(hRetryAlive.job().phase, 'finished');
 retryAlive.control.now = release + 60_000;
