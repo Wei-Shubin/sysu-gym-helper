@@ -9,7 +9,13 @@
 ## 安装
 
 1. 安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/) 或 [Violentmonkey（暴力猴）](https://violentmonkey.github.io/)。
-2. 如果使用 Chrome 或 Edge，请在扩展详情页检查是否需要开启「允许用户脚本」。可参考[权限设置截图](docs/images/tampermonkey-permission.png)。
+
+   ![安装篡改猴](docs/images/tampermonkey-store.jpg)
+
+2. 如果使用 Chrome 或 Edge，请在扩展详情页检查是否需要开启「允许用户脚本」。
+
+   ![开启允许用户脚本权限](docs/images/tampermonkey-permission.png)
+
 3. 点击[从 GitHub 安装脚本](https://raw.githubusercontent.com/Wei-Shubin/sysu-gym-helper/main/sysu-gym-helper.user.js)，在脚本管理器弹出的页面中确认安装。
 4. 打开或刷新中大体育场馆网站，右下角应出现「中大约场助手」。
 
