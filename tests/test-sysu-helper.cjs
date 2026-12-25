@@ -18,6 +18,8 @@ const node = (text = '', extra = {}) => ({
   closest: () => null,
   getAttribute: () => null,
   matches: () => false,
+  querySelector: () => null,
+  querySelectorAll: () => [],
   colSpan: 1,
   rowSpan: 1,
   ...extra,
