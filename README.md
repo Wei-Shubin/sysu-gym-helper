@@ -1,8 +1,12 @@
 # 中大体育场馆预约助手 (SYSU Gym Helper)
 
-面向中山大学体育场馆管理与预约系统（`https://gym.sysu.edu.cn/*`）的浏览器用户脚本（Tampermonkey / Violentmonkey），支持 **22:00 定时整页刷新、全点选零输入、多偏好策略、高峰期慢响应核对、冲突自动换场与运行日志诊断**。
+面向 [中山大学体育场馆预订系统](https://gym.sysu.edu.cn/#/)（`https://gym.sysu.edu.cn/*`）的浏览器用户脚本（Tampermonkey / Violentmonkey），支持 **22:00 定时整页刷新、全点选零输入、多偏好策略、高峰期慢响应核对、冲突自动换场与运行日志诊断**。
 
 > 当前版本：`v4.17.0`
+
+## 🖼️ 界面预览
+
+![中大约场助手界面预览](./docs/images/helper-panel.jpg)
 
 ## ✨ 主要特性
 
@@ -18,18 +22,25 @@
 
 ## 📦 安装方式
 
-### 1. 安装脚本管理器
-在 Chrome / Edge / Firefox 浏览器中安装任一用户脚本管理器：
+### 1. 安装脚本管理器（篡改猴 / 暴力猴）
+在 Chrome / Edge / Firefox 浏览器扩展商店中搜索并安装任一用户脚本管理器：
 - [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)
 - [Violentmonkey（暴力猴）](https://violentmonkey.github.io/)
 
-### 2. 导入本脚本
+![在浏览器扩展商店安装篡改猴](./docs/images/tampermonkey-store.jpg)
+
+### 2. 开启「允许用户脚本」权限（Edge / Chrome 必做）
+在现代 Edge / Chrome（MV3）中，安装篡改猴后需要进入该扩展的详情页，打开 **「允许用户脚本」**（部分版本需在扩展管理页右上角开启「开发者模式」），否则脚本无法正常注入运行。
+
+![开启允许用户脚本权限](./docs/images/tampermonkey-permission.png)
+
+### 3. 导入本脚本
 - **方式 A（本地文件导入）**：打开脚本管理器 → 「新建脚本」或「实用工具 / 导入」，将本仓库中的 [`sysu-gym-helper.user.js`](./sysu-gym-helper.user.js) 内容粘贴保存即可。
 - **方式 B（GitHub Raw 一键安装）**：上传到 GitHub 后，打开仓库中的 `sysu-gym-helper.user.js` → 点击 `Raw` 按钮，脚本管理器会自动弹出安装界面。
 
 ## 🚀 使用步骤
 
-1. 登录 `https://gym.sysu.edu.cn/` 并**点进你要抢的目标场馆预约页**。
+1. 登录 [中山大学体育场馆预订系统](https://gym.sysu.edu.cn/#/) 并**点进你要抢的目标场馆预约页**。
 2. 展开右下角（或你拖动后的位置）「**中大约场助手**」面板：
    - **① 锁定当前场馆**：点击右上角「**读取当前页**」。
    - **② 点选日期与时段**：点击「**填+3天抢场日**」确认目标日期（会同步显示星期），依次点选候选时间段、优先场号与时段数（1 或 2）。
@@ -46,6 +57,8 @@
 ```text
 sysu-gym-helper/
 ├── sysu-gym-helper.user.js   # 用户脚本主体（Tampermonkey / Violentmonkey）
+├── docs/
+│   └── images/               # 安装与界面预览截图
 ├── tests/
 │   └── test-sysu-helper.cjs  # 基于 Node.js vm 的回归测试套件
 ├── CHANGELOG.md              # 版本更新日志
